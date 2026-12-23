@@ -17,12 +17,21 @@ def problems(settings, env):
     token = value("token", "TOKEN")
     if not isinstance(token, str) or not token.strip() or token == "YOUR_BOT_TOKEN":
         errors.append("Set the bot token in settings.json or TOKEN.")
-    raw_id = value("client_id", "CLIENT_ID")
     try:
-        if isinstance(raw_id, bool) or not isinstance(raw_id, (str, int)) or int(raw_id) <= 0:
+        # Runtime converts the settings value first, then falls back when it is zero.
+        raw_id = settings.get("client_id", 0)
+        if isinstance(raw_id, bool) or not isinstance(raw_id, (str, int)):
+            raise ValueError
+        parsed_id = int(raw_id)
+        if parsed_id == 0:
+            fallback = env.get("CLIENT_ID", "0")
+            if isinstance(fallback, bool) or not isinstance(fallback, (str, int)):
+                raise ValueError
+            parsed_id = int(fallback)
+        if parsed_id <= 0:
             raise ValueError
     except (ValueError, TypeError):
-        errors.append("Set a positive Discord application ID in client_id or CLIENT_ID.")
+        errors.append("Set a positive client_id, or use 0/omit it with CLIENT_ID. Blank client_id is invalid.")
     url = value("mongodb_url", "MONGODB_URL")
     if not isinstance(url, str) or not url.startswith(("mongodb://", "mongodb+srv://")):
         errors.append("Set mongodb_url or MONGODB_URL to a MongoDB URI.")
@@ -48,6 +57,13 @@ def problems(settings, env):
     return errors
 
 
+def load_environment(root):
+    """Match dotenv override=False; read only the project-local .env."""
+    from dotenv import load_dotenv
+    load_dotenv(dotenv_path=root / ".env", override=False)
+    return os.environ
+
+
 def main():
     try:
         settings = json.loads((ROOT / "settings.json").read_text(encoding="utf-8"))
@@ -58,8 +74,7 @@ def main():
         print("Could not read settings.json as valid JSON. No settings values are shown.", file=sys.stderr)
         return 1
     # Match the application's environment/.env precedence without printing values.
-    from dotenv import dotenv_values
-    env = {**dotenv_values(ROOT / ".env"), **os.environ}
+    env = load_environment(ROOT)
     errors = problems(settings, env)
     if errors:
         for message in dict.fromkeys(errors):

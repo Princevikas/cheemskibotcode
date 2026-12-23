@@ -1,0 +1,12 @@
+# Cheemski Community Edition
+
+Self-hosted community bot derived from the MIT-licensed [Vocard](https://github.com/ChocoMeow/Vocard) project at upstream revision 9447b0a41075f53959ad0022d64808abc78732b3. Original copyright notices are retained; see LICENSE. Installed dependencies have their own licenses.
+
+## Features
+Music commands, queues, playlists, effects, settings and translations. Includes duplicate-safe queue movement and removal. This public edition does not contain the hosted Cheemski service's AI/personality, economy, leveling, owner-only functionality, dashboard, relay, user data or production infrastructure. No hosted account, credentials or private configuration are included.
+
+## Self-hosting
+Use Python 3.12+, a Discord application you own, MongoDB and Lavalink v4. Install requirements in a virtual environment, copy `settings Example.json` to private `settings.json`, fill in your token, application ID, MongoDB and Lavalink configuration (including the node password), and run `python main.py`. Dashboard IPC and lyrics are disabled by default; optional LRCLIB lyrics may be enabled if appropriate. Use media you have rights to play. Keep your settings, logs and databases out of Git.
+
+## Validation
+Run `python -m unittest discover -s tests`. Tests are offline only; production voice playback, Discord authentication and database connectivity must be tested in your own sandbox.

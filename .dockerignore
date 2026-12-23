@@ -1,0 +1,11 @@
+settings.json
+.env
+.env.*
+*.key
+*.pem
+*.p12
+logs/
+last-session.json
+__pycache__/
+.venv/
+*.log

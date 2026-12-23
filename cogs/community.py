@@ -1,0 +1,116 @@
+"""Independent stateless utilities, games, and moderation under MIT project terms."""
+from datetime import datetime, timedelta, timezone
+from secrets import randbelow
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+
+def dice_total(count: int, sides: int) -> tuple[int, list[int]]:
+    if not 1 <= count <= 10 or not 2 <= sides <= 100:
+        raise ValueError("Use 1–10 dice with 2–100 sides each.")
+    values = [randbelow(sides) + 1 for _ in range(count)]
+    return sum(values), values
+
+
+def timeout_denial(guild, actor, target, bot_member, minutes):
+    if guild is None or not all(isinstance(m, discord.Member) for m in (actor, target, bot_member)):
+        return "This action requires server members."
+    if any(m.guild.id != guild.id for m in (actor, target, bot_member)):
+        return "This action requires members of this server."
+    if not 1 <= minutes <= 60:
+        return "Choose a timeout between 1 and 60 minutes."
+    if not actor.guild_permissions.moderate_members or not bot_member.guild_permissions.moderate_members:
+        return "Both you and the bot need Moderate Members permission."
+    if target.id in (actor.id, bot_member.id, guild.owner_id) or target.bot or target.guild_permissions.administrator:
+        return "That member cannot be timed out."
+    if actor.id != guild.owner_id and actor.top_role <= target.top_role:
+        return "The target must have a lower role than yours."
+    if bot_member.top_role <= target.top_role:
+        return "The target must have a lower role than the bot."
+    if target.timed_out_until and target.timed_out_until > discord.utils.utcnow():
+        return "That member is already timed out. No change made."
+    return None
+
+
+class Community(commands.GroupCog, group_name="community", group_description="Utilities and small games"):
+    description = "Independent community tools; no external service or storage."
+
+    @app_commands.command(name="roll", description="Roll one or more dice.")
+    async def roll(self, interaction: discord.Interaction, count: app_commands.Range[int, 1, 10] = 1,
+                   sides: app_commands.Range[int, 2, 100] = 6):
+        total, values = dice_total(count, sides)
+        await interaction.response.send_message(
+            f"🎲 {count}d{sides}: {', '.join(map(str, values))}\n**Total: {total}**",
+            allowed_mentions=discord.AllowedMentions.none())
+
+    @app_commands.command(name="coin", description="Flip a fair coin.")
+    async def coin(self, interaction: discord.Interaction):
+        await interaction.response.send_message("🪙 " + ("Heads" if randbelow(2) == 0 else "Tails"),
+                                                allowed_mentions=discord.AllowedMentions.none())
+
+    @app_commands.command(name="server", description="View basic information about this server.")
+    async def server(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        if guild is None:
+            return await interaction.response.send_message("Use this in a server.", ephemeral=True)
+        name = discord.utils.escape_markdown(guild.name)
+        count = guild.member_count if guild.member_count is not None else "Unavailable"
+        await interaction.response.send_message(
+            f"**{name}**\nCreated: <t:{int(guild.created_at.timestamp())}:D>\nMembers: {count}",
+            ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+    @app_commands.command(name="timestamp", description="Convert a UTC date and time into a Discord timestamp.")
+    @app_commands.describe(utc="UTC date and time (YYYY-MM-DD HH:MM)")
+    async def timestamp(self, interaction: discord.Interaction, utc: str):
+        try:
+            if len(utc) != 16:
+                raise ValueError
+            instant = datetime.strptime(utc, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+            if not 1970 <= instant.year <= 2099:
+                raise ValueError
+        except ValueError:
+            return await interaction.response.send_message("Use YYYY-MM-DD HH:MM UTC (1970–2099).", ephemeral=True)
+        epoch = int(instant.timestamp())
+        await interaction.response.send_message(f"<t:{epoch}:F>\n<t:{epoch}:R>\n`<t:{epoch}:F>`",
+                                                ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+
+class CommunityModeration(commands.GroupCog, group_name="communitymod", group_description="Server moderation"):
+    description = "Permission-checked moderation; no automatic actions."
+
+    @app_commands.command(name="timeout", description="Temporarily restrict a server member for up to 60 minutes.")
+    @app_commands.default_permissions(moderate_members=True)
+    @app_commands.guild_only()
+    async def timeout(self, interaction: discord.Interaction, member: discord.Member,
+                      minutes: app_commands.Range[int, 1, 60]):
+        guild = interaction.guild
+        if guild is None:
+            return await interaction.response.send_message("Use this in a server.", ephemeral=True)
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        try:
+            fetched_roles = await guild.fetch_roles()
+            cached_roles = {r.id: (r.position, r.permissions.value) for r in guild.roles}
+            fresh_roles = {r.id: (r.position, r.permissions.value) for r in fetched_roles}
+            if fresh_roles != cached_roles:
+                return await interaction.edit_original_response(content="Role information changed. Try again after the server updates.")
+            actor = await guild.fetch_member(interaction.user.id)
+            target = await guild.fetch_member(member.id)
+            bot_member = await guild.fetch_member(interaction.client.user.id)
+        except (discord.HTTPException, AttributeError):
+            return await interaction.edit_original_response(content="Could not verify member permissions. No change made.")
+        denial = timeout_denial(guild, actor, target, bot_member, minutes)
+        if denial:
+            return await interaction.edit_original_response(content=denial)
+        try:
+            await target.timeout(timedelta(minutes=minutes), reason="Community moderation: manual timeout")
+        except discord.Forbidden:
+            return await interaction.edit_original_response(content="Discord denied the timeout.")
+        except discord.HTTPException:
+            return await interaction.edit_original_response(content="Timeout was not confirmed. Verify the member before retrying.")
+        await interaction.edit_original_response(content=f"Timeout applied for {minutes} minute(s).")
+
+
+async def setup(bot: commands.Bot):
+    await bot.add_cog(Community())
+    await bot.add_cog(CommunityModeration())

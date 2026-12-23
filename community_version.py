@@ -1,1 +1,1 @@
-__version__ = "community-0.1.0"
+__version__ = "community-0.2.0"

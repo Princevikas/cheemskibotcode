@@ -54,7 +54,7 @@ class HelpView(discord.ui.View):
         self.author: discord.Member = author
         self.bot: commands.Bot = bot
         self.response: discord.Message = None
-        self.categories: list[str] = [ name.capitalize() for name, cog in bot.cogs.items() if len([c for c in cog.walk_commands()]) ]
+        self.categories: list[str] = [ name.capitalize() for name, cog in bot.cogs.items() if cog.get_commands() or any(cog.walk_app_commands()) ]
 
         self.add_item(discord.ui.Button(label='Website', emoji='🌎', url='https://vocard.xyz'))
         self.add_item(discord.ui.Button(label='Document', emoji='🔗', url='https://docs.vocard.xyz'))
@@ -99,7 +99,9 @@ class HelpView(discord.ui.View):
         else:
             cog = [c for _, c in self.bot.cogs.items() if _.lower() == category][0]
 
-            commands = [command for command in cog.walk_commands()]
+            commands = list(cog.walk_commands())
+            if isinstance(cog, discord.ext.commands.GroupCog):
+                commands.extend(cog.walk_app_commands())
             embed.description = cog.description
             embed.add_field(
                 name=f"{category} Commands: [{len(commands)}]",

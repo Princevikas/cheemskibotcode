@@ -10,3 +10,11 @@ Use Python 3.12+, a Discord application you own, MongoDB and Lavalink v4. Instal
 
 ## Validation
 Run `python -m unittest discover -s tests`. Tests are offline only; production voice playback, Discord authentication and database connectivity must be tested in your own sandbox.
+
+## Community tools
+This independently implemented English-only set requires no additional database, service or telemetry.
+- `/community roll`: 1–10 dice, 2–100 sides
+- `/community coin`: fair coin flip
+- `/community server`: private basic information about the current server
+- `/community timestamp`: translate UTC date/time into Discord timestamps
+- `/communitymod timeout`: manual 1–60-minute timeout, only where both caller and bot have Moderate Members and the target is below their roles. Existing timeouts are not overwritten. Test in a private sandbox before enabling in a community.

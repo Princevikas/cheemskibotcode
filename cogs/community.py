@@ -1,5 +1,6 @@
 """Independent stateless utilities, games, and moderation under MIT project terms."""
 from datetime import datetime, timedelta, timezone
+from re import fullmatch
 from secrets import randbelow
 from unicodedata import category, normalize
 import discord
@@ -26,6 +27,24 @@ def choose_option(raw: str) -> str:
     if len({value.casefold() for value in options}) != len(options):
         raise ValueError("Use distinct choices; repeated entries change the odds.")
     return options[randbelow(len(options))]
+
+
+def timestamp_epoch(date_time: str, utc_offset: str = "+00:00") -> int:
+    """Convert a bounded local date/time and explicit UTC offset; no external lookup."""
+    if not isinstance(date_time, str) or not fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}", date_time):
+        raise ValueError("Use YYYY-MM-DD HH:MM (1970–2099).")
+    if not isinstance(utc_offset, str) or not fullmatch(r"[+-][0-9]{2}:[0-9]{2}", utc_offset):
+        raise ValueError("Use a UTC offset like +05:30 or -04:00.")
+    hours, minutes = int(utc_offset[1:3]), int(utc_offset[4:6])
+    if minutes >= 60 or hours > 14 or (hours == 14 and minutes):
+        raise ValueError("UTC offset must be within -14:00 to +14:00.")
+    delta = timedelta(hours=hours, minutes=minutes)
+    if utc_offset[0] == "-":
+        delta = -delta
+    instant = datetime.strptime(date_time, "%Y-%m-%d %H:%M").replace(tzinfo=timezone(delta))
+    if not 1970 <= instant.year <= 2099 or not 1970 <= instant.astimezone(timezone.utc).year <= 2099:
+        raise ValueError("Time must be within 1970–2099 in both local time and UTC.")
+    return int(instant.timestamp())
 
 
 def timeout_denial(guild, actor, target, bot_member, minutes):
@@ -87,20 +106,19 @@ class Community(commands.GroupCog, group_name="community", group_description="Ut
             f"**{name}**\nCreated: <t:{int(guild.created_at.timestamp())}:D>\nMembers: {count}",
             ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
-    @app_commands.command(name="timestamp", description="Convert a UTC date and time into a Discord timestamp.")
-    @app_commands.describe(utc="UTC date and time (YYYY-MM-DD HH:MM)")
-    async def timestamp(self, interaction: discord.Interaction, utc: str):
+    @app_commands.command(name="timestamp", description="Convert a date/time and optional UTC offset into a Discord timestamp.")
+    @app_commands.describe(utc="Date and time (YYYY-MM-DD HH:MM); UTC unless offset is supplied",
+                           utc_offset="Local UTC offset, e.g. +05:30 or -04:00 (default +00:00)")
+    async def timestamp(self, interaction: discord.Interaction, utc: str, utc_offset: str = "+00:00"):
         try:
-            if len(utc) != 16:
-                raise ValueError
-            instant = datetime.strptime(utc, "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
-            if not 1970 <= instant.year <= 2099:
-                raise ValueError
+            epoch = timestamp_epoch(utc, utc_offset)
         except ValueError:
-            return await interaction.response.send_message("Use YYYY-MM-DD HH:MM UTC (1970–2099).", ephemeral=True)
-        epoch = int(instant.timestamp())
-        await interaction.response.send_message(f"<t:{epoch}:F>\n<t:{epoch}:R>\n`<t:{epoch}:F>`",
-                                                ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+            return await interaction.response.send_message(
+                "Use a valid YYYY-MM-DD HH:MM (1970–2099) and UTC offset like +05:30 or -04:00.",
+                ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        await interaction.response.send_message(
+            f"<t:{epoch}:F>\n<t:{epoch}:R>\nCopy: `<t:{epoch}:F>` or `<t:{epoch}:R>`",
+            ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
 class CommunityModeration(commands.GroupCog, group_name="communitymod", group_description="Server moderation"):

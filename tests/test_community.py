@@ -47,6 +47,44 @@ class CommunityTests(unittest.IsolatedAsyncioTestCase):
         await c.Community.choose.callback(c.Community(),i,"one")
         self.assertTrue(i.response.send_message.await_args.kwargs["ephemeral"])
 
+    def test_timestamp_offset_conversion(self):
+        for date, offset, expected in (
+            ("1970-01-01 00:00", "+00:00", 0),
+            ("1970-01-01 05:30", "+05:30", 0),
+            ("1970-01-01 00:00", "-04:00", 14400),
+            ("2000-01-01 05:45", "+05:45", 946684800),
+            ("1999-12-31 20:00", "-04:00", 946684800),
+            ("2000-01-01 14:00", "+14:00", 946684800),
+        ):
+            with self.subTest(date=date, offset=offset):
+                self.assertEqual(c.timestamp_epoch(date, offset), expected)
+        self.assertEqual(c.timestamp_epoch("2000-01-01 00:00"), 946684800)
+
+    def test_timestamp_invalid_input(self):
+        for date, offset in (
+            ("2026-2-03 10:00", "+00:00"), ("2026-02-30 10:00", "+00:00"),
+            ("2026-12-27 24:00", "+00:00"), ("2026-12-27 10:00", "IST"),
+            ("2026-12-27 10:00", "+14:01"), ("2026-12-27 10:00", "-15:00"),
+            ("2026-12-27 10:00", "+05:60"), ("2026-12-27 10:00", "+5:30"),
+            ("1970-01-01 00:00", "+05:30"), ("2099-12-31 23:59", "-01:00"),
+            ("1969-12-31 23:59", "-01:00"), ("2100-01-01 00:00", "+01:00"),
+        ):
+            with self.subTest(date=date, offset=offset):
+                with self.assertRaises(ValueError):
+                    c.timestamp_epoch(date, offset)
+
+    async def test_timestamp_response(self):
+        i=N(response=N(send_message=AsyncMock()))
+        await c.Community.timestamp.callback(c.Community(),i,"2000-01-01 05:30","+05:30")
+        actual=i.response.send_message.await_args
+        self.assertIn("<t:946684800:F>",actual.args[0])
+        self.assertIn("`<t:946684800:R>`",actual.args[0])
+        self.assertTrue(actual.kwargs["ephemeral"])
+        self.assertEqual(actual.kwargs["allowed_mentions"].to_dict(),{"parse":[]})
+        i.response.send_message.reset_mock()
+        await c.Community.timestamp.callback(c.Community(),i,"invalid","+00:00")
+        self.assertIn("Use a valid",i.response.send_message.await_args.args[0])
+
     def test_timeout_guard_matrix(self):
         g=N(id=1,owner_id=99);a,t,b=member(g,2,5),member(g,3,1),member(g,4,8,bot=True)
         with patch.object(c.discord,"Member",N):

@@ -16,6 +16,7 @@ This independently implemented English-only set requires no additional database,
 - `/community roll`: 1–10 dice, 2–100 sides
 - `/community coin`: fair coin flip
 - `/community choose`: privately pick a random option from 2–10 distinct choices separated by `|`, without pings or link previews
+- `/community calc`: privately calculate exact arithmetic with decimals, +, -, *, / and parentheses; bounded input and intermediate results, never executes code
 - `/community server`: private basic information about the current server
 - `/community timestamp`: convert date/time into copyable Discord timestamps; optional explicit UTC offset (for India, `+05:30`), defaults to UTC. Use the offset in effect on the requested date.
 - `/communitymod timeout`: manual 1–60-minute timeout, only where both caller and bot have Moderate Members and the target is below their roles. Existing timeouts are not overwritten. Test in a private sandbox before enabling in a community.

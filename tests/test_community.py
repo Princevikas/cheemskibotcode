@@ -16,7 +16,7 @@ class CommunityTests(unittest.IsolatedAsyncioTestCase):
         async with bot:
             await c.setup(bot)
             groups={cmd.name:{sub.name for sub in cmd.commands} for cmd in bot.tree.get_commands()}
-            self.assertEqual(groups,{"community":{"roll","coin","choose","server","timestamp"},"communitymod":{"timeout"}})
+            self.assertEqual(groups,{"community":{"roll","coin","choose","server","timestamp","calc"},"communitymod":{"timeout"}})
             self.assertTrue(bot.tree.get_command("communitymod").get_command("timeout").default_permissions.moderate_members)
     def test_dice_boundaries(self):
         with patch.object(c,"randbelow",side_effect=lambda n:n-1):
@@ -84,6 +84,38 @@ class CommunityTests(unittest.IsolatedAsyncioTestCase):
         i.response.send_message.reset_mock()
         await c.Community.timestamp.callback(c.Community(),i,"invalid","+00:00")
         self.assertIn("Use a valid",i.response.send_message.await_args.args[0])
+
+    def test_calc_precedence_exactness_and_bounded_output(self):
+        for raw, expected in (("2 + 3 * 4", "14"), ("(2+3)*4", "20"),
+                ("0.1 + 0.2", "0.3"), ("-3/8", "-0.375"),
+                ("1/40", "0.025"), ("7 / -2", "-3.5"),
+                ("12/3/2", "2"), ("12.500 + 0.5", "13"),
+                ("(2 + 3) / 4", "1.25"), ("1/3", "1/3 (approx. 0.333333333333)")):
+            with self.subTest(raw=raw):
+                self.assertEqual(c.calculate_expression(raw), expected)
+
+    def test_calc_rejects_invalid_or_unbounded_input(self):
+        for raw in ("", " ", "1 2", "01 1", "1..2", ".5", "1.", "2**4", "2//4", "2(3)",
+                    "1/0", "1/(-0)", "open('x')", "__import__('os')", "1e9", "NaN", "1+💣",
+                    "1\n+2", "1;2", "()" , "(1+2", "1+2)", "1+", "9999999999999",
+                    "("*9+"1"+")"*9, "1+"*30+"1", "999999999999*"*5+"999999999999",
+                    "1"*129):
+            with self.subTest(raw=raw[:80]):
+                with self.assertRaises(ValueError):c.calculate_expression(raw)
+
+    async def test_calc_private_response_and_validation(self):
+        i=N(response=N(send_message=AsyncMock()))
+        await c.Community.calc.callback(c.Community(),i,"(24+6)/3")
+        a=i.response.send_message.await_args
+        self.assertEqual(a.args[0],"Result: `10`")
+        self.assertTrue(a.kwargs["ephemeral"])
+        self.assertEqual(a.kwargs["allowed_mentions"].to_dict(),{"parse":[]})
+        i.response.send_message.reset_mock()
+        await c.Community.calc.callback(c.Community(),i,"1/0")
+        a=i.response.send_message.await_args
+        self.assertEqual(a.args[0],"Cannot divide by zero.")
+        self.assertTrue(a.kwargs["ephemeral"])
+        self.assertEqual(a.kwargs["allowed_mentions"].to_dict(),{"parse":[]})
 
     def test_timeout_guard_matrix(self):
         g=N(id=1,owner_id=99);a,t,b=member(g,2,5),member(g,3,1),member(g,4,8,bot=True)

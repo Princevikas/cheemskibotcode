@@ -1,6 +1,8 @@
 """Independent stateless utilities, games, and moderation under MIT project terms."""
 from datetime import datetime, timedelta, timezone
-from re import fullmatch
+from re import fullmatch, findall
+from fractions import Fraction
+from decimal import Context, Decimal, localcontext
 from secrets import randbelow
 from unicodedata import category, normalize
 import discord
@@ -45,6 +47,89 @@ def timestamp_epoch(date_time: str, utc_offset: str = "+00:00") -> int:
     if not 1970 <= instant.year <= 2099 or not 1970 <= instant.astimezone(timezone.utc).year <= 2099:
         raise ValueError("Time must be within 1970–2099 in both local time and UTC.")
     return int(instant.timestamp())
+
+
+def calculate_expression(raw: str) -> str:
+    """Evaluate bounded exact arithmetic; no Python evaluation or names."""
+    message = "Use up to 128 characters: numbers, +, -, *, / and parentheses."
+    if not isinstance(raw, str) or not 1 <= len(raw) <= 128 or not fullmatch(r"[0-9.+*/() \t-]+", raw):
+        raise ValueError(message)
+    # Keep whitespace-separated numeric tokens distinct, never join digits.
+    tokens = findall(r"[0-9]+(?:\.[0-9]+)?|[+*/().-]|[ \t]+", raw)
+    tokens = [token for token in tokens if not token.isspace()]
+    if not 1 <= len(tokens) <= 48:
+        raise ValueError(message)
+    pos = 0
+
+    def bounded(value):
+        if value.numerator.bit_length() > 128 or value.denominator.bit_length() > 128:
+            raise ValueError("Result or intermediate number is too large.")
+        return value
+
+    def primary(depth):
+        nonlocal pos
+        if depth > 8 or pos >= len(tokens):
+            raise ValueError(message)
+        token = tokens[pos]
+        pos += 1
+        if token in ("+", "-"):
+            value = primary(depth + 1)
+            return value if token == "+" else -value
+        if token == "(":
+            value = expression(depth + 1)
+            if pos >= len(tokens) or tokens[pos] != ")":
+                raise ValueError(message)
+            pos += 1
+            return value
+        if not fullmatch(r"[0-9]+(?:\.[0-9]+)?", token) or len(token.replace(".", "")) > 12:
+            raise ValueError("Use ordinary numbers with at most 12 digits each.")
+        return Fraction(token)
+
+    def term(depth):
+        nonlocal pos
+        value = primary(depth)
+        while pos < len(tokens) and tokens[pos] in ("*", "/"):
+            op = tokens[pos]
+            pos += 1
+            other = primary(depth)
+            if op == "/" and other == 0:
+                raise ValueError("Cannot divide by zero.")
+            value = bounded(value * other if op == "*" else value / other)
+        return value
+
+    def expression(depth):
+        nonlocal pos
+        value = term(depth)
+        while pos < len(tokens) and tokens[pos] in ("+", "-"):
+            op = tokens[pos]
+            pos += 1
+            other = term(depth)
+            value = bounded(value + other if op == "+" else value - other)
+        return value
+
+    value = expression(0)
+    if pos != len(tokens):
+        raise ValueError(message)
+    n, d = value.numerator, value.denominator
+    if d == 1:
+        return str(n)
+    # Emit exact decimal when its finite form is short; all other results
+    # preserve the exact fraction, with an explicitly approximate decimal.
+    remaining, twos, fives = d, 0, 0
+    while remaining % 2 == 0:
+        remaining //= 2
+        twos += 1
+    while remaining % 5 == 0:
+        remaining //= 5
+        fives += 1
+    places = max(twos, fives)
+    if remaining == 1 and places <= 12:
+        scaled = abs(n) * (10 ** places // d)
+        digits = str(scaled).zfill(places + 1)
+        return ("-" if n < 0 else "") + digits[:-places] + "." + digits[-places:]
+    with localcontext(Context(prec=14)):
+        approximation = format(Decimal(n) / Decimal(d), ".12g")
+    return f"{n}/{d} (approx. {approximation})"
 
 
 def timeout_denial(guild, actor, target, bot_member, minutes):
@@ -119,6 +204,18 @@ class Community(commands.GroupCog, group_name="community", group_description="Ut
         await interaction.response.send_message(
             f"<t:{epoch}:F>\n<t:{epoch}:R>\nCopy: `<t:{epoch}:F>` or `<t:{epoch}:R>`",
             ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+
+    @app_commands.command(name="calc", description="Calculate a bounded arithmetic expression privately.")
+    @app_commands.describe(expression="Numbers, + - * / and parentheses (example: (24 + 6) / 3)")
+    async def calc(self, interaction: discord.Interaction, expression: str):
+        try:
+            result = calculate_expression(expression)
+        except ValueError as error:
+            return await interaction.response.send_message(
+                str(error), ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+        await interaction.response.send_message(
+            f"Result: `{result}`", ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
 class CommunityModeration(commands.GroupCog, group_name="communitymod", group_description="Server moderation"):

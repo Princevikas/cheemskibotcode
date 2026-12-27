@@ -31,13 +31,13 @@ from discord import app_commands
 from discord.ext import commands
 from function import (
     get_aliases,
-    cooldown_check,
-    logger
+    cooldown_check
 )
 
 from voicelink import MongoDBHandler, Config
 from voicelink.views import PlaylistViewManager, InboxView, HelpView
 from voicelink.utils import format_ms, dispatch_message, send_localized_message
+from .playlist_import import MAX_IMPORT_BYTES, InvalidPlaylist, TooManyTracks, StreamTrack, parse_playlist_import
 
 def assign_playlist_id(existed: list) -> str:
     for i in range(200, 210):
@@ -714,7 +714,22 @@ class Playlists(commands.Cog, name="playlist"):
         if len(name) > 10:
             return await send_localized_message(ctx, 'playlist.errors.nameOverLimit', ephemeral=True)
         
-        max_p, _, _ = Config().get_playlist_config()
+        max_p, max_t, _ = Config().get_playlist_config()
+        # Reject oversized Discord attachments before reading them.
+        if type(attachment.size) is not int or not 0 < attachment.size <= MAX_IMPORT_BYTES:
+            return await send_localized_message(ctx, 'playlist.errors.track', ephemeral=True)
+        if ctx.interaction is not None and not ctx.interaction.response.is_done():
+            await ctx.defer(ephemeral=True)
+        try:
+            contents = await attachment.read()
+            track_ids = parse_playlist_import(contents, max_t, voicelink.Track.decode)
+        except TooManyTracks:
+            return await send_localized_message(ctx, 'playlist.errors.trackLimitReached', max_t, ephemeral=True)
+        except StreamTrack:
+            return await send_localized_message(ctx, 'playlist.errors.streamNotAllowed', ephemeral=True)
+        except (InvalidPlaylist, discord.HTTPException):
+            return await send_localized_message(ctx, 'playlist.errors.track', ephemeral=True)
+
         user = await check_playlist(ctx, full=True)
 
         if len(user) >= max_p:
@@ -724,18 +739,13 @@ class Playlists(commands.Cog, name="playlist"):
             if user[data]['name'].lower() == name.lower():
                 return await send_localized_message(ctx, 'playlist.errors.exists', name, ephemeral=True)
 
-        try:
-            bytes = await attachment.read()
-            track_ids = bytes.split(b"\n")[-1]
-            track_ids = track_ids.decode().split(",")
+        playlist_id = assign_playlist_id(list(user))
+        if playlist_id is None:
+            return await send_localized_message(ctx, 'playlist.errors.limitReached', min(max_p, 10), ephemeral=True)
 
-            data = {'tracks': track_ids, 'perms': {'read': [], 'write': [], 'remove': []}, 'name': name, 'type': 'playlist'}
-            await MongoDBHandler.update_user(ctx.author.id, {"$set": {f"playlist.{assign_playlist_id([data for data in user])}": data}})
-            await send_localized_message(ctx, 'playlist.actions.create', name)
-
-        except Exception as e:
-            logger.error("Decode Error", exc_info=e)
-            raise e
+        data = {'tracks': track_ids, 'perms': {'read': [], 'write': [], 'remove': []}, 'name': name, 'type': 'playlist'}
+        await MongoDBHandler.update_user(ctx.author.id, {"$set": {f"playlist.{playlist_id}": data}})
+        await send_localized_message(ctx, 'playlist.actions.created', name)
 
 async def setup(bot: commands.Bot) -> None:
     await bot.add_cog(Playlists(bot))

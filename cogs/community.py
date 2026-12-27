@@ -1,6 +1,7 @@
 """Independent stateless utilities, games, and moderation under MIT project terms."""
 from datetime import datetime, timedelta, timezone
 from secrets import randbelow
+from unicodedata import category, normalize
 import discord
 from discord import app_commands
 from discord.ext import commands
@@ -11,6 +12,20 @@ def dice_total(count: int, sides: int) -> tuple[int, list[int]]:
         raise ValueError("Use 1–10 dice with 2–100 sides each.")
     values = [randbelow(sides) + 1 for _ in range(count)]
     return sum(values), values
+
+
+def choose_option(raw: str) -> str:
+    """Uniformly select from two to ten distinct, bounded plain-text choices."""
+    if not isinstance(raw, str) or len(raw) > 1000:
+        raise ValueError("Use 2–10 choices separated by |, each 1–80 characters.")
+    options = [normalize("NFC", part.strip()) for part in raw.split("|")]
+    if (not 2 <= len(options) <= 10 or any(
+            not 1 <= len(value) <= 80 or any(category(ch) in {"Cc", "Cf", "Cs", "Zl", "Zp"} for ch in value)
+            for value in options)):
+        raise ValueError("Use 2–10 choices separated by |, each 1–80 characters.")
+    if len({value.casefold() for value in options}) != len(options):
+        raise ValueError("Use distinct choices; repeated entries change the odds.")
+    return options[randbelow(len(options))]
 
 
 def timeout_denial(guild, actor, target, bot_member, minutes):
@@ -48,6 +63,18 @@ class Community(commands.GroupCog, group_name="community", group_description="Ut
     async def coin(self, interaction: discord.Interaction):
         await interaction.response.send_message("🪙 " + ("Heads" if randbelow(2) == 0 else "Tails"),
                                                 allowed_mentions=discord.AllowedMentions.none())
+
+    @app_commands.command(name="choose", description="Randomly pick one of up to ten choices.")
+    @app_commands.describe(options="Separate choices with | (example: tea | coffee | water)")
+    async def choose(self, interaction: discord.Interaction, options: str):
+        try:
+            value = choose_option(options)
+        except ValueError as error:
+            return await interaction.response.send_message(str(error), ephemeral=True)
+        value = discord.utils.escape_mentions(discord.utils.escape_markdown(value))
+        await interaction.response.send_message(
+            "🎯 " + value, ephemeral=True, suppress_embeds=True,
+            allowed_mentions=discord.AllowedMentions.none())
 
     @app_commands.command(name="server", description="View basic information about this server.")
     async def server(self, interaction: discord.Interaction):

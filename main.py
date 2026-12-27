@@ -82,26 +82,31 @@ class Vocard(commands.Bot):
                 return await message.channel.send("I don't have a bot prefix set.")
             return await message.channel.send(f"My prefix is `{prefix}`")
 
-        # Fetch guild settings and check if the mesage is in the music request channel
+        # In the request channel, consume only non-prefix music requests.
+        # Prefix commands must pass through normal dispatch and never be deleted.
         settings = await MongoDBHandler.get_settings(message.guild.id)
         if settings and (request_channel := settings.get("music_request_channel")):
             if message.channel.id == request_channel.get("text_channel_id"):
-                ctx = await self.get_context(message)    
-                try:
-                    if not ctx.prefix:
-                        cmd = self.get_command("play")
+                ctx = await self.get_context(message)
+                if not ctx.prefix and (message.content or message.attachments):
+                    cmd = self.get_command("play")
+                    if cmd is None:
+                        return await dispatch_message(ctx, "Music requests are temporarily unavailable.", ephemeral=True)
+                    try:
                         if message.content:
                             await cmd(ctx, query=message.content)
-
-                        elif message.attachments:
+                        else:
                             for attachment in message.attachments:
                                 await cmd(ctx, query=attachment.url)
-
-                except Exception as e:
-                    await dispatch_message(ctx, str(e), ephemeral=True)
-
-                finally:
-                    await message.delete()
+                    except Exception as e:
+                        await dispatch_message(ctx, str(e), ephemeral=True)
+                    # Cleanup is best effort: absent Manage Messages or a
+                    # concurrent user/moderator deletion must not break routing.
+                    try:
+                        await message.delete()
+                    except discord.HTTPException:
+                        pass
+                    return
 
         await self.process_commands(message)
 

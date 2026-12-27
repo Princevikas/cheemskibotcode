@@ -10,6 +10,8 @@ Use Python 3.12+, a Discord application you own, MongoDB and Lavalink v4. Instal
 
 Playlist import accepts a Community Edition text export (or a raw single line of encoded track IDs), preserves track order and duplicates, and checks the configured track limit and encoded metadata before creating a playlist. Imports are limited to 4 MiB; malformed files and streams are rejected without adding tracks. It validates metadata offline, not source availability or playback rights.
 
+In a configured song-request channel, explicit prefix commands are handled normally and remain visible; plain text and attachments are routed to the music request handler only once. Request cleanup is best-effort, so missing Manage Messages permission does not block command routing.
+
 ## Validation
 Run `python -m unittest discover -s tests`. Tests are offline only; production voice playback, Discord authentication and database connectivity must be tested in your own sandbox.
 

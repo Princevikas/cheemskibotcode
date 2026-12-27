@@ -16,13 +16,37 @@ class CommunityTests(unittest.IsolatedAsyncioTestCase):
         async with bot:
             await c.setup(bot)
             groups={cmd.name:{sub.name for sub in cmd.commands} for cmd in bot.tree.get_commands()}
-            self.assertEqual(groups,{"community":{"roll","coin","server","timestamp"},"communitymod":{"timeout"}})
+            self.assertEqual(groups,{"community":{"roll","coin","choose","server","timestamp"},"communitymod":{"timeout"}})
             self.assertTrue(bot.tree.get_command("communitymod").get_command("timeout").default_permissions.moderate_members)
     def test_dice_boundaries(self):
         with patch.object(c,"randbelow",side_effect=lambda n:n-1):
             self.assertEqual(c.dice_total(10,100),(1000,[100]*10))
         for n,s in [(0,6),(11,6),(2,1),(1,101)]:
             with self.assertRaises(ValueError):c.dice_total(n,s)
+    def test_choose_option_uniform_index_and_validation(self):
+        for index, expected in enumerate(("tea", "coffee", "water")):
+            with patch.object(c, "randbelow", return_value=index) as rng:
+                self.assertEqual(c.choose_option(" tea |coffee| water "), expected)
+                rng.assert_called_once_with(3)
+        for raw in ("one", "x|", "x||y", "x|X", "é|e\u0301", "x|y\nZ", "x|y\u202e", "x|" + "a"*81,
+                    "|".join(str(i) for i in range(11)), "x|" + "a"*1001):
+            with self.subTest(raw=raw[:100]):
+                with self.assertRaises(ValueError):c.choose_option(raw)
+
+    async def test_choose_response_private_and_safe(self):
+        i=N(response=N(send_message=AsyncMock()))
+        with patch.object(c, "randbelow", return_value=0):
+            await c.Community.choose.callback(c.Community(),i,"@everyone **bold** | tea")
+        args, kwargs = i.response.send_message.await_args
+        self.assertIn("@\u200beveryone", args[0])
+        self.assertIn("\\*\\*bold", args[0])
+        self.assertTrue(kwargs["ephemeral"])
+        self.assertTrue(kwargs["suppress_embeds"])
+        self.assertEqual(kwargs["allowed_mentions"].to_dict(), {"parse":[]})
+        i.response.send_message.reset_mock()
+        await c.Community.choose.callback(c.Community(),i,"one")
+        self.assertTrue(i.response.send_message.await_args.kwargs["ephemeral"])
+
     def test_timeout_guard_matrix(self):
         g=N(id=1,owner_id=99);a,t,b=member(g,2,5),member(g,3,1),member(g,4,8,bot=True)
         with patch.object(c.discord,"Member",N):

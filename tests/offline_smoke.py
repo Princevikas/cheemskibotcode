@@ -46,6 +46,8 @@ def main():
                 importlib.import_module("cogs." + name)
 
             async def check():
+                from play_autocomplete_callback import check_play_autocomplete
+                await check_play_autocomplete()
                 async with app.bot:
                     for name in ("basic", "effect", "playlist", "settings", "community"):
                         await app.bot.load_extension("cogs." + name)

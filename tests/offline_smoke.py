@@ -53,6 +53,8 @@ def main():
                     assert len(names) == len(set(names))
                     assert ("community", None) in names and ("communitymod", None) in names
                     print(f"Offline registration: {len(names)} distinct top-level commands")
+                    from request_channel_callback import check_request_channel
+                    await check_request_channel(app)
 
             asyncio.run(check())
         finally:
